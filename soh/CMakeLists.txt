@@ -254,6 +254,20 @@ else()
     add_executable(${PROJECT_NAME} ${ALL_FILES})
 endif()
 
+################################################################################
+# Anchor client version override (cross-play Android <-> Switch)
+# Anchor ignores game packets from clients whose clientVersion differs, so every
+# build that must play together needs the same string. Pass an empty value
+# (-DANCHOR_CLIENT_VERSION=) to fall back to the git commit hash.
+################################################################################
+set(ANCHOR_CLIENT_VERSION "soh-anchor-mix-1" CACHE STRING "Anchor client version string used for cross-play")
+if(ANCHOR_CLIENT_VERSION)
+    message(STATUS "Anchor client version: ${ANCHOR_CLIENT_VERSION}")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        "OVERRIDE_ANCHOR_CLIENT_VERSION=\"${ANCHOR_CLIENT_VERSION}\""
+    )
+endif()
+
 if(CMAKE_SYSTEM_NAME MATCHES "iOS|tvOS")
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets"
