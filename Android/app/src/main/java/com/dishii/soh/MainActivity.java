@@ -576,13 +576,77 @@ public class MainActivity extends SDLActivity{
         // Optional personal builds may bundle oot.o2r so no ROM is needed on the device.
         boolean isMissingBundledOot = hasBundledAsset("oot.o2r") && !new File(targetRootFolder, "oot.o2r").isFile();
 
-        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || isMissingBundledOot || !isSupportFilesMarkerCurrent()
+        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || isMissingBundledOot
+                || isMissingBundledMods(targetRootFolder) || !isSupportFilesMarkerCurrent()
                 || !ExtractorAssetState.isCurrent(targetRootFolder, getBundledExtractorVersion())) {
             showSetupProgressDialog("Preparing Data Folder",
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
             Executors.newSingleThreadExecutor().execute(() -> setupFilesInBackground(targetRootFolder));
         } else {
             setupLatch.countDown();
+        }
+    }
+
+    // ---- Optional bundled mods (personal builds) -------------------------------------------
+    // assets/mods_bundle/<name>.o2r                 -> copied to <data root>/mods/<name>.o2r
+    // assets/mods_bundle/<name>.o2r.part000, 001... -> concatenated into <data root>/mods/<name>.o2r
+    // Without that asset folder nothing happens.
+    private static final java.util.regex.Pattern BUNDLED_PART =
+            java.util.regex.Pattern.compile("(.+\\.o2r)\\.part(\\d+)");
+
+    /** Maps target file name -> ordered asset names that make it up. */
+    private Map<String, List<String>> listBundledMods() {
+        Map<String, List<String>> result = new java.util.TreeMap<>();
+        try {
+            String[] names = getAssets().list("mods_bundle");
+            if (names == null) return result;
+            Arrays.sort(names);
+            for (String n : names) {
+                java.util.regex.Matcher m = BUNDLED_PART.matcher(n);
+                String target = m.matches() ? m.group(1) : n;
+                if (!target.endsWith(".o2r")) continue;
+                List<String> list = result.get(target);
+                if (list == null) { list = new ArrayList<>(); result.put(target, list); }
+                list.add(n);
+            }
+        } catch (IOException e) {
+            Log.e("setupFiles", "Cannot list bundled mods", e);
+        }
+        return result;
+    }
+
+    private boolean isMissingBundledMods(File root) {
+        File mods = new File(root, "mods");
+        for (String target : listBundledMods().keySet()) {
+            if (!new File(mods, target).isFile()) return true;
+        }
+        return false;
+    }
+
+    private void installBundledMods(File root) throws IOException {
+        File mods = new File(root, "mods");
+        if (!mods.isDirectory() && !mods.mkdirs()) throw new IOException("Cannot create mods folder");
+        for (Map.Entry<String, List<String>> e : listBundledMods().entrySet()) {
+            File target = new File(mods, e.getKey());
+            if (target.isFile()) continue;
+            File part = new File(mods, e.getKey() + ".part");
+            try (OutputStream out = new FileOutputStream(part)) {
+                byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                for (String asset : e.getValue()) {
+                    try (InputStream in = getAssets().open("mods_bundle/" + asset)) {
+                        int read;
+                        while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                    }
+                }
+            } catch (IOException ex) {
+                part.delete();
+                throw ex;
+            }
+            if (!part.renameTo(target)) {
+                part.delete();
+                throw new IOException("Cannot finalize " + target.getName());
+            }
+            Log.i("setupFiles", "Installed bundled mod " + target.getName());
         }
     }
 
@@ -697,6 +761,13 @@ public class MainActivity extends SDLActivity{
                 bundledOotTarget.delete();
                 setupFailed = true;
             }
+        }
+
+        try {
+            installBundledMods(targetRootFolder);
+        } catch (IOException e) {
+            Log.e("setupFiles", "Failed to install bundled mods", e);
+            setupFailed = true;
         }
 
         if (setupFailed) {
