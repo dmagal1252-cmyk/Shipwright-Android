@@ -573,14 +573,24 @@ public class MainActivity extends SDLActivity{
 
         boolean isMissingAssets = !assetsFolder.exists() || assetsFolder.listFiles() == null || assetsFolder.listFiles().length == 0;
         boolean isMissingSohOtr = !sohOtrFile.isFile() || sohOtrFile.length() == 0;
+        // Optional personal builds may bundle oot.o2r so no ROM is needed on the device.
+        boolean isMissingBundledOot = hasBundledAsset("oot.o2r") && !new File(targetRootFolder, "oot.o2r").isFile();
 
-        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || !isSupportFilesMarkerCurrent()
+        if (!targetRootFolder.exists() || isMissingAssets || isMissingSohOtr || isMissingBundledOot || !isSupportFilesMarkerCurrent()
                 || !ExtractorAssetState.isCurrent(targetRootFolder, getBundledExtractorVersion())) {
             showSetupProgressDialog("Preparing Data Folder",
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
             Executors.newSingleThreadExecutor().execute(() -> setupFilesInBackground(targetRootFolder));
         } else {
             setupLatch.countDown();
+        }
+    }
+
+    private boolean hasBundledAsset(String name) {
+        try (InputStream ignored = getAssets().open(name)) {
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 
@@ -668,6 +678,23 @@ public class MainActivity extends SDLActivity{
                 runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
             } catch (IOException e) {
                 Log.e("setupFiles", "Failed to copy bundled soh.o2r", e);
+                setupFailed = true;
+            }
+        }
+
+        // Bundled oot.o2r (optional, personal builds): copy only when not already present.
+        File bundledOotTarget = new File(targetRootFolder, "oot.o2r");
+        if (hasBundledAsset("oot.o2r") && !bundledOotTarget.isFile()) {
+            try (InputStream assetIn = getAssets().open("oot.o2r");
+                 OutputStream out = new FileOutputStream(bundledOotTarget)) {
+                byte[] buffer = new byte[COPY_BUFFER_SIZE];
+                int read;
+                while ((read = assetIn.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+            } catch (IOException e) {
+                Log.e("setupFiles", "Failed to copy bundled oot.o2r", e);
+                bundledOotTarget.delete();
                 setupFailed = true;
             }
         }
