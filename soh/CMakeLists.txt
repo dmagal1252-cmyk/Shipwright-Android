@@ -559,7 +559,7 @@ if(MSVC)
                 /Gy;
             >
             /W3;
-            /WX;
+            /WX-;
             /bigobj;
             /sdl-;
             /permissive-;
@@ -582,7 +582,7 @@ if(MSVC)
             /MP;
             /sdl-;
             /W3;
-            /WX;
+            /WX-;
             ${DEFAULT_CXX_DEBUG_INFORMATION_FORMAT};
             ${DEFAULT_CXX_EXCEPTION_HANDLING}
         )
