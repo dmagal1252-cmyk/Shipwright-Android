@@ -583,6 +583,7 @@ public class MainActivity extends SDLActivity{
                     "Copying required support files. Please keep Ship of Harkinian open; SD cards may take a few minutes.");
             Executors.newSingleThreadExecutor().execute(() -> setupFilesInBackground(targetRootFolder));
         } else {
+            seedAnchorDefaults(targetRootFolder);
             setupLatch.countDown();
         }
     }
@@ -785,8 +786,64 @@ public class MainActivity extends SDLActivity{
             return;
         }
 
+        seedAnchorDefaults(targetRootFolder);
         dismissSetupProgressDialog();
         setupLatch.countDown();
+    }
+
+    // ---- Optional Anchor defaults (personal builds) ------------------------------------------
+    // assets/anchor-defaults.json = {"CVars":{"gRemote":{"Anchor":{"Host":...}}}}. Each missing key is
+    // added to <data root>/shipofharkinian.json; keys the user already has are never overwritten.
+    // Without that asset nothing happens.
+    private void seedAnchorDefaults(File root) {
+        if (!hasBundledAsset("anchor-defaults.json")) return;
+        try {
+            org.json.JSONObject seed;
+            try (InputStream in = getAssets().open("anchor-defaults.json")) {
+                seed = new org.json.JSONObject(readAll(in));
+            }
+            File cfg = new File(root, "shipofharkinian.json");
+            org.json.JSONObject doc = new org.json.JSONObject();
+            if (cfg.isFile()) {
+                try (InputStream in = new FileInputStream(cfg)) {
+                    doc = new org.json.JSONObject(readAll(in));
+                } catch (org.json.JSONException e) {
+                    Log.w("setupFiles", "Config is not valid JSON; leaving it untouched", e);
+                    return;
+                }
+            }
+            org.json.JSONObject cvars = doc.optJSONObject("CVars");
+            if (cvars == null) { cvars = new org.json.JSONObject(); doc.put("CVars", cvars); }
+            org.json.JSONObject remote = cvars.optJSONObject("gRemote");
+            if (remote == null) { remote = new org.json.JSONObject(); cvars.put("gRemote", remote); }
+            org.json.JSONObject anchor = remote.optJSONObject("Anchor");
+            if (anchor == null) { anchor = new org.json.JSONObject(); remote.put("Anchor", anchor); }
+            org.json.JSONObject wanted = seed.getJSONObject("CVars").getJSONObject("gRemote").getJSONObject("Anchor");
+            boolean changed = false;
+            java.util.Iterator<String> keys = wanted.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                if (!anchor.has(k)) { anchor.put(k, wanted.get(k)); changed = true; }
+            }
+            if (!changed) return;
+            File tmp = new File(root, "shipofharkinian.json.tmp");
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write(doc.toString(4).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            if (cfg.exists() && !cfg.delete()) { tmp.delete(); return; }
+            if (!tmp.renameTo(cfg)) { tmp.delete(); }
+            Log.i("setupFiles", "Seeded Anchor defaults into " + cfg.getName());
+        } catch (Exception e) {
+            Log.w("setupFiles", "Could not seed Anchor defaults", e);
+        }
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+        return new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private void migrateLegacyAppDataIfNeeded(File targetRootFolder) {
