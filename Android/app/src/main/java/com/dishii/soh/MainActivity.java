@@ -81,6 +81,12 @@ public class MainActivity extends SDLActivity{
     private static final String SUPPORT_FILES_VERSION = "soh-9.3.1-torch-support-2";
     private AlertDialog dataRootMigrationDialog;
     private AlertDialog setupProgressDialog;
+    private ProgressBar setupProgressBar;
+    private TextView setupProgressText;
+    // Setup progress: first 15% = support files (counted by file), remaining 85% = big copies (counted by bytes).
+    private long progAssetsTotal = 1, progAssetsDone = 1;
+    private long progBytesTotal = 0, progBytesDone = 0;
+    private int progLastPct = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -426,9 +432,20 @@ public class MainActivity extends SDLActivity{
             int padding = (int) (20 * getResources().getDisplayMetrics().density);
             layout.setPadding(padding, padding, padding, padding);
 
-            ProgressBar progressBar = new ProgressBar(this);
-            progressBar.setIndeterminate(true);
-            layout.addView(progressBar);
+            ProgressBar progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progressBar.setIndeterminate(false);
+            progressBar.setMax(100);
+            progressBar.setProgress(0);
+            layout.addView(progressBar, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            setupProgressBar = progressBar;
+
+            TextView percent = new TextView(this);
+            percent.setText("0%");
+            percent.setTextColor(Color.BLACK);
+            percent.setTextSize(18);
+            layout.addView(percent);
+            setupProgressText = percent;
 
             TextView message = new TextView(this);
             message.setText(text);
@@ -450,7 +467,50 @@ public class MainActivity extends SDLActivity{
                 setupProgressDialog.dismiss();
             }
             setupProgressDialog = null;
+            setupProgressBar = null;
+            setupProgressText = null;
         });
+    }
+
+    /** Recomputes the overall percentage and updates the dialog only when the integer value changes. */
+    private void reportSetupProgress() {
+        double assets = progAssetsTotal > 0 ? Math.min(1.0, (double) progAssetsDone / progAssetsTotal) : 1.0;
+        double bytes = progBytesTotal > 0 ? Math.min(1.0, (double) progBytesDone / progBytesTotal) : 0.0;
+        int pct = (int) Math.min(100, Math.round(15.0 * assets + 85.0 * bytes));
+        if (pct == progLastPct) return;
+        progLastPct = pct;
+        runOnUiThread(() -> {
+            if (setupProgressBar != null) setupProgressBar.setProgress(pct);
+            if (setupProgressText != null) setupProgressText.setText(pct + "%");
+        });
+    }
+
+    private void addSetupBytes(long n) {
+        progBytesDone += n;
+        reportSetupProgress();
+    }
+
+    /** Uncompressed size of a bundled asset, or 0 when unknown. */
+    private long bundledAssetSize(String name) {
+        try (InputStream in = getAssets().open(name)) {
+            return in.available();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    /** Sum of the big files this setup run is going to copy, used as the 85% part of the progress. */
+    private long estimateSetupBytes(File root) {
+        long total = 0;
+        File soh = new File(root, "soh.o2r");
+        if (!isSupportFilesMarkerCurrent() || !soh.isFile() || soh.length() == 0) total += bundledAssetSize("soh.o2r");
+        if (hasBundledAsset("oot.o2r") && !new File(root, "oot.o2r").isFile()) total += bundledAssetSize("oot.o2r");
+        File mods = new File(root, "mods");
+        for (Map.Entry<String, List<String>> e : listBundledMods().entrySet()) {
+            if (new File(mods, e.getKey()).isFile()) continue;
+            for (String asset : e.getValue()) total += bundledAssetSize("mods_bundle/" + asset);
+        }
+        return total;
     }
 
     private void migrateExistingRootIfNeeded(File sourceRoot, File targetRoot) {
@@ -636,7 +696,10 @@ public class MainActivity extends SDLActivity{
                 for (String asset : e.getValue()) {
                     try (InputStream in = getAssets().open("mods_bundle/" + asset)) {
                         int read;
-                        while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                            addSetupBytes(read);
+                        }
                     }
                 }
             } catch (IOException ex) {
@@ -690,6 +753,13 @@ public class MainActivity extends SDLActivity{
         // Read legacy state before refreshing its support marker. Code/shader-only
         // updates must not delete and recopy over 20,000 unchanged YAML files.
         boolean copyExtractor = ExtractorAssetState.needsCopy(targetRootFolder, extractorVersion);
+        // Progress bar bookkeeping: support files are done unless we copy them below.
+        progAssetsTotal = 1;
+        progAssetsDone = 1;
+        progBytesDone = 0;
+        progLastPct = -1;
+        progBytesTotal = estimateSetupBytes(targetRootFolder);
+        reportSetupProgress();
         if (!isSupportFilesMarkerCurrent()) {
             refreshBundledSupportFiles();
         }
@@ -715,7 +785,15 @@ public class MainActivity extends SDLActivity{
                 if (!targetAssetsDir.mkdirs() && !targetAssetsDir.isDirectory()) {
                     throw new IOException("Failed to create assets folder: " + targetAssetsDir.getAbsolutePath());
                 }
-                AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath());
+                progAssetsTotal = Math.max(1, AssetCopyUtil.countAssets(this, "assets"));
+                progAssetsDone = 0;
+                reportSetupProgress();
+                AssetCopyUtil.copyAssetsToExternal(this, "assets", targetAssetsDir.getAbsolutePath(), () -> {
+                    progAssetsDone++;
+                    if ((progAssetsDone & 63) == 0) reportSetupProgress();
+                });
+                progAssetsDone = progAssetsTotal;
+                reportSetupProgress();
                 Log.i("setupFiles", "Extractor files copied for revision " + extractorVersion);
             } else {
                 Log.i("setupFiles", "Reusing unchanged extractor files");
@@ -738,6 +816,7 @@ public class MainActivity extends SDLActivity{
                     int read;
                     while ((read = assetIn.read(buffer)) != -1) {
                         out.write(buffer, 0, read);
+                        addSetupBytes(read);
                     }
                 }
                 runOnUiThread(() -> Toast.makeText(this, "soh.o2r copied", Toast.LENGTH_SHORT).show());
@@ -756,6 +835,7 @@ public class MainActivity extends SDLActivity{
                 int read;
                 while ((read = assetIn.read(buffer)) != -1) {
                     out.write(buffer, 0, read);
+                    addSetupBytes(read);
                 }
             } catch (IOException e) {
                 Log.e("setupFiles", "Failed to copy bundled oot.o2r", e);

@@ -11,14 +11,42 @@ import java.io.OutputStream;
 
 public class AssetCopyUtil {
 
+    /** Called once per bundled file handled (copied or already present). */
+    public interface FileCallback {
+        void onFile();
+    }
+
     public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath) throws IOException {
+        copyAssetsToExternal(context, assetsFolderPath, externalFolderPath, null);
+    }
+
+    public static void copyAssetsToExternal(Context context, String assetsFolderPath, String externalFolderPath,
+                                            FileCallback callback) throws IOException {
         AssetManager assetManager = context.getAssets();
         copyAssets(assetManager, assetsFolderPath, externalFolderPath,
-                assetManager.list(assetsFolderPath), new byte[64 * 1024]);
+                assetManager.list(assetsFolderPath), new byte[64 * 1024], callback);
+    }
+
+    /** Counts the files under a bundled asset folder (used for the progress bar). */
+    public static int countAssets(Context context, String assetsFolderPath) {
+        try {
+            return countAssets(context.getAssets(), assetsFolderPath);
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private static int countAssets(AssetManager am, String path) throws IOException {
+        String[] children = am.list(path);
+        if (children == null || children.length == 0) return 1;
+        int total = 0;
+        for (String c : children) total += countAssets(am, path + File.separator + c);
+        return total;
     }
 
     private static void copyAssets(AssetManager assetManager, String assetsFolderPath,
-                                   String externalFolderPath, String[] assetFiles, byte[] buffer) throws IOException {
+                                   String externalFolderPath, String[] assetFiles, byte[] buffer,
+                                   FileCallback callback) throws IOException {
         if (assetFiles == null) throw new IOException("Unable to list bundled assets: " + assetsFolderPath);
 
         for (String assetFile : assetFiles) {
@@ -35,7 +63,7 @@ public class AssetCopyUtil {
                 }
 
                 // Recursively copy contents of the directory
-                copyAssets(assetManager, assetPath, externalPath, children, buffer);
+                copyAssets(assetManager, assetPath, externalPath, children, buffer, callback);
             } else {
                 // It's a file
                 File externalFile = new File(externalPath);
@@ -66,6 +94,7 @@ public class AssetCopyUtil {
                         }
                     }
                 }
+                if (callback != null) callback.onFile();
             }
         }
     }
