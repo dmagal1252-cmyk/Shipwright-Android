@@ -260,7 +260,7 @@ endif()
 # build that must play together needs the same string. Pass an empty value
 # (-DANCHOR_CLIENT_VERSION=) to fall back to the git commit hash.
 ################################################################################
-set(ANCHOR_CLIENT_VERSION "soh-anchor-coop-1" CACHE STRING "Anchor client version string used for cross-play")
+set(ANCHOR_CLIENT_VERSION "soh-anchor-coop-2" CACHE STRING "Anchor client version string used for cross-play")
 if(ANCHOR_CLIENT_VERSION)
     message(STATUS "Anchor client version: ${ANCHOR_CLIENT_VERSION}")
     target_compile_definitions(${PROJECT_NAME} PRIVATE
