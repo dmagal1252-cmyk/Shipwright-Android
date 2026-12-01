@@ -687,6 +687,15 @@ public class MainActivity extends SDLActivity{
     private void installBundledMods(File root) throws IOException {
         File mods = new File(root, "mods");
         if (!mods.isDirectory() && !mods.mkdirs()) throw new IOException("Cannot create mods folder");
+        // The merged pack that includes Enhanced 3DS replaces the older HD + pt-BR pack: remove the old file so
+        // they do not compete (the game gives priority to the archive loaded last).
+        for (String name : listBundledMods().keySet()) {
+            if (name.contains("Enhanced3DS")) {
+                File legacy = new File(mods, "OoT_Reloaded_v11.0.0_HD_PtBR-EduardoA.o2r");
+                if (legacy.isFile() && !legacy.delete()) Log.w("setupFiles", "Could not delete legacy mod pack");
+                break;
+            }
+        }
         for (Map.Entry<String, List<String>> e : listBundledMods().entrySet()) {
             File target = new File(mods, e.getKey());
             if (target.isFile()) continue;
