@@ -687,6 +687,13 @@ public class MainActivity extends SDLActivity{
     private void installBundledMods(File root) throws IOException {
         File mods = new File(root, "mods");
         if (!mods.isDirectory() && !mods.mkdirs()) throw new IOException("Cannot create mods folder");
+        // The three separate mods replace the old single merged pack (HD + pt-BR). Keeping both would load the same files
+        // twice, in an order that depends on the file system: remove the old one (only when this build ships its own mods).
+        Map<String, List<String>> bundled = listBundledMods();
+        File legacyMergedPack = new File(mods, "OoT_Reloaded_v11.0.0_HD_PtBR-EduardoA.o2r");
+        if (!bundled.isEmpty() && !bundled.containsKey(legacyMergedPack.getName()) && legacyMergedPack.isFile()) {
+            if (legacyMergedPack.delete()) Log.i("setupFiles", "Removed the old merged mod pack");
+        }
         for (Map.Entry<String, List<String>> e : listBundledMods().entrySet()) {
             File target = new File(mods, e.getKey());
             if (target.isFile()) continue;
